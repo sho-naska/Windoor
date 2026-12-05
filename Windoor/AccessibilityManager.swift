@@ -1,4 +1,5 @@
 import Cocoa
+import Combine
 import ApplicationServices
 
 private let axMinSizeAttribute: CFString = "AXMinSize" as CFString
@@ -16,8 +17,22 @@ private struct PendingWindowUpdate {
     let generation: UInt
 }
 
-class AccessibilityManager {
+class AccessibilityManager: ObservableObject {
     static let shared = AccessibilityManager()
+
+    @Published private(set) var accessibilityGranted = AXIsProcessTrusted()
+
+    func openAccessibilitySettings() {
+        guard !AXIsProcessTrusted() else {
+            refreshMonitoringForAccessibilityPermission()
+            return
+        }
+        let promptKey = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+        _ = AXIsProcessTrustedWithOptions([promptKey: true] as CFDictionary)
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(url)
+        }
+    }
 
     private let permissionCheckInterval: TimeInterval = 0.25
     private var permissionCheckTimer: Timer?
@@ -70,7 +85,9 @@ class AccessibilityManager {
     }
 
     private func refreshMonitoringForAccessibilityPermission() {
-        if AXIsProcessTrusted() {
+        let granted = AXIsProcessTrusted()
+        if accessibilityGranted != granted { accessibilityGranted = granted }
+        if granted {
             guard eventTap == nil, keyboardEventTap == nil else { return }
             installEventTaps()
         } else {

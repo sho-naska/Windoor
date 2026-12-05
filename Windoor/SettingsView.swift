@@ -75,6 +75,7 @@ struct SettingsView: View {
 
 struct SettingsContent: View {
     @ObservedObject var settings: SettingsModel
+    @ObservedObject private var accessibility = AccessibilityManager.shared
     
     private func t(_ key: String) -> String {
         LocalizationManager.shared.text(key, language: settings.language)
@@ -82,12 +83,47 @@ struct SettingsContent: View {
     
     var body: some View {
         VStack(spacing: WindoorDesign.Layout.sectionSpacing) {
+            if !accessibility.accessibilityGranted {
+                permissionBanner
+            }
             LanguageSettingCard(settings: settings)
             MoveSettingCard(settings: settings)
             ResizeSettingCard(settings: settings)
             DetailSettingCardView(settings: settings)
         }
         .padding(WindoorDesign.Layout.pagePadding)
+    }
+
+    private var permissionBanner: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "exclamationmark.shield.fill")
+                .foregroundStyle(.orange)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(t("accessibilityRequired"))
+                    .font(.headline)
+                Text(t("accessibilityHelp"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+            Button(t("openAccessibilitySettings")) {
+                accessibility.openAccessibilitySettings()
+            }
+            .fixedSize()
+        }
+        .padding(WindoorDesign.Layout.cardHeaderPadding)
+        .background(Color(NSColor.controlBackgroundColor).opacity(0.5))
+        .background(Color(NSColor.controlBackgroundColor))
+        .clipShape(RoundedRectangle(cornerRadius: WindoorDesign.Card.cornerRadius))
+        .overlay {
+            RoundedRectangle(cornerRadius: WindoorDesign.Card.cornerRadius)
+                .stroke(Color(NSColor.separatorColor), lineWidth: 1)
+                .allowsHitTesting(false)
+        }
+        .shadow(color: .black.opacity(WindoorDesign.Card.shadowOpacity),
+                radius: WindoorDesign.Card.shadowRadius, x: 0, y: 1)
     }
 }
 

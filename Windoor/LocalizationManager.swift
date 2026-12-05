@@ -49,6 +49,9 @@ class LocalizationManager {
     // 翻訳辞書
     private let translations: [AppLanguage: [String: String]] = [
         .japanese: [
+            "accessibilityRequired": "アクセシビリティの許可が必要",
+            "accessibilityHelp": "ウィンドウの移動やリサイズを使うには、Windoorを許可してください。",
+            "openAccessibilitySettings": "システム設定を開く",
             "systemDefault": "システムに合わせる",
             "windowTitle": "Windoor 設定",
             "languageSettings": "言語設定",
@@ -93,6 +96,9 @@ class LocalizationManager {
             "menuQuit": "Windoorを終了"
         ],
         .english: [
+            "accessibilityRequired": "Accessibility Access Required",
+            "accessibilityHelp": "Allow Windoor to move and resize windows.",
+            "openAccessibilitySettings": "Open System Settings",
             "systemDefault": "System Default",
             "windowTitle": "Windoor Settings",
             "languageSettings": "Language",
@@ -137,6 +143,9 @@ class LocalizationManager {
             "menuQuit": "Quit Windoor"
         ],
         .german: [
+            "accessibilityRequired": "Bedienungshilfen-Zugriff erforderlich",
+            "accessibilityHelp": "Erlaube Windoor, Fenster zu verschieben und ihre Größe zu ändern.",
+            "openAccessibilitySettings": "Systemeinstellungen öffnen",
             "systemDefault": "Systemstandard",
             "windowTitle": "Windoor Einstellungen",
             "languageSettings": "Sprache",
@@ -181,6 +190,9 @@ class LocalizationManager {
             "menuQuit": "Windoor beenden"
         ],
         .french: [
+            "accessibilityRequired": "Accès à l’accessibilité requis",
+            "accessibilityHelp": "Autorisez Windoor à déplacer et redimensionner les fenêtres.",
+            "openAccessibilitySettings": "Ouvrir Réglages Système",
             "systemDefault": "Système par défaut",
             "windowTitle": "Paramètres Windoor",
             "languageSettings": "Langue",
@@ -225,6 +237,9 @@ class LocalizationManager {
             "menuQuit": "Quitter Windoor"
         ],
         .spanish: [
+            "accessibilityRequired": "Se requiere acceso de accesibilidad",
+            "accessibilityHelp": "Permite que Windoor mueva y redimensione ventanas.",
+            "openAccessibilitySettings": "Abrir Ajustes del Sistema",
             "systemDefault": "Predeterminado del sistema",
             "windowTitle": "Configuración Windoor",
             "languageSettings": "Idioma",
@@ -269,6 +284,9 @@ class LocalizationManager {
             "menuQuit": "Salir de Windoor"
         ],
         .korean: [
+            "accessibilityRequired": "손쉬운 사용 권한 필요",
+            "accessibilityHelp": "Windoor에서 윈도우를 이동하고 크기를 조절할 수 있도록 허용하세요.",
+            "openAccessibilitySettings": "시스템 설정 열기",
             "systemDefault": "시스템 기본값",
             "windowTitle": "Windoor 설정",
             "languageSettings": "언어",
@@ -313,6 +331,9 @@ class LocalizationManager {
             "menuQuit": "Windoor 종료"
         ],
         .chineseSimplified: [
+            "accessibilityRequired": "需要辅助功能权限",
+            "accessibilityHelp": "请允许 Windoor 移动窗口和调整窗口大小。",
+            "openAccessibilitySettings": "打开系统设置",
             "systemDefault": "跟随系统",
             "windowTitle": "Windoor 设置",
             "languageSettings": "语言",
@@ -357,6 +378,9 @@ class LocalizationManager {
             "menuQuit": "退出 Windoor"
         ],
         .chineseTraditional: [
+            "accessibilityRequired": "需要輔助使用權限",
+            "accessibilityHelp": "請允許 Windoor 移動視窗及調整視窗大小。",
+            "openAccessibilitySettings": "打開系統設定",
             "systemDefault": "系統預設",
             "windowTitle": "Windoor 設定",
             "languageSettings": "語言",
@@ -401,6 +425,9 @@ class LocalizationManager {
             "menuQuit": "結束 Windoor"
         ],
         .portugueseBrazil: [
+            "accessibilityRequired": "Acesso à acessibilidade necessário",
+            "accessibilityHelp": "Permita que o Windoor mova e redimensione janelas.",
+            "openAccessibilitySettings": "Abrir Ajustes do Sistema",
             "systemDefault": "Padrão do Sistema",
             "windowTitle": "Configurações Windoor",
             "languageSettings": "Idioma",
@@ -445,6 +472,9 @@ class LocalizationManager {
             "menuQuit": "Sair do Windoor"
         ],
         .russian: [
+            "accessibilityRequired": "Требуется доступ к универсальному доступу",
+            "accessibilityHelp": "Разрешите Windoor перемещать окна и изменять их размер.",
+            "openAccessibilitySettings": "Открыть Системные настройки",
             "systemDefault": "Системные настройки",
             "windowTitle": "Настройки Windoor",
             "languageSettings": "Язык",
