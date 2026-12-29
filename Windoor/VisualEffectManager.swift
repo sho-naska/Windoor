@@ -10,6 +10,8 @@ enum InteractionMode {
 class VisualEffectManager {
     static let shared = VisualEffectManager()
     
+    private var generation: UInt = 0
+    var overlayNumber: Int? { overlayWindow?.windowNumber }
     private var overlayWindow: NSWindow?
     private var lastCocoaFrame: CGRect?
     
@@ -43,6 +45,7 @@ class VisualEffectManager {
     func showEffect(frame: CGRect, mode: InteractionMode) {
         guard let window = overlayWindow else { return }
         
+        generation &+= 1
         let cocoaFrame = convertToCocoaFrame(frame)
         
         let color: NSColor
@@ -90,6 +93,7 @@ class VisualEffectManager {
     private func flashErrorAnimation() {
         guard let window = overlayWindow else { return }
         
+        let token = generation
         window.alphaValue = 0.0
         window.orderFront(nil)
         
@@ -97,12 +101,13 @@ class VisualEffectManager {
             context.duration = 0.1
             window.animator().alphaValue = 0.8
         } completionHandler: {
+            guard self.generation == token else { return }
             // 表示後にすぐフェードアウト
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = 0.4
                 window.animator().alphaValue = 0.0
             } completionHandler: {
-                window.orderOut(nil)
+                if self.generation == token { window.orderOut(nil) }
             }
         }
     }
@@ -118,11 +123,13 @@ class VisualEffectManager {
     func hideEffect() {
         guard let window = overlayWindow else { return }
         
+        generation &+= 1
+        let token = generation
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = 0.1
             window.animator().alphaValue = 0.0
         }, completionHandler: {
-            window.orderOut(nil)
+            if self.generation == token { window.orderOut(nil) }
         })
     }
     

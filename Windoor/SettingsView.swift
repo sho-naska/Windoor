@@ -576,6 +576,9 @@ struct KeyRecorderButton: View {
     var language: AppLanguage
     
     @State private var isRecordingSelf = false
+    @State private var draft: ShortcutRecordingDraft?
+    @State private var generation: UInt = 0
+    private var shown: ShortcutSetting { draft?.value ?? setting }
     @State private var monitor: Any?
     @State private var timer: Timer?
     @State private var progress: CGFloat = 0.0
@@ -618,7 +621,7 @@ struct KeyRecorderButton: View {
                             .foregroundColor(.red)
                             .symbolEffect(.pulse)
                         
-                        if setting.flags == 0 && setting.keyCode == -1 {
+                        if shown.flags == 0 && shown.keyCode == -1 {
                             if setting.allowModifierOnly {
                                 Text(t("inputLongPress"))
                                     .foregroundColor(.red)
@@ -629,19 +632,19 @@ struct KeyRecorderButton: View {
                                     .font(.caption)
                             }
                         } else {
-                            Text(setting.keyDisplayString)
+                            Text(shown.keyDisplayString)
                                 .foregroundColor(.primary)
                                 .fontWeight(.bold)
                                 .lineLimit(1)
-                                .id(setting.keyDisplayString)
-                                .animation(nil, value: setting.keyDisplayString)
+                                .id(shown.keyDisplayString)
+                                .animation(nil, value: shown.keyDisplayString)
                         }
                     } else {
-                        if setting.keyDisplayString == "None" {
+                        if shown.keyDisplayString == "None" {
                             Text(t("notSet"))
                                 .foregroundColor(.secondary)
                         } else {
-                            Text(setting.keyDisplayString)
+                            Text(shown.keyDisplayString)
                                 .fontWeight(.medium)
                                 .lineLimit(1)
                         }
@@ -657,6 +660,10 @@ struct KeyRecorderButton: View {
             )
         }
         .buttonStyle(.plain)
+        .onDisappear { if isRecordingSelf { stopRecording() } }
+        .onReceive(NotificationCenter.default.publisher(for: .windoorCancelRecording)) { _ in
+            if isRecordingSelf { stopRecording() }
+        }
     }
     
     private var borderColor: Color {
@@ -666,63 +673,38 @@ struct KeyRecorderButton: View {
     }
 
     private func startRecording() {
-        if isGlobalRecording { return }
-        
+        guard !isGlobalRecording else { return }
+        generation &+= 1
+        let token = generation
+        draft = ShortcutRecordingDraft(setting)
         isRecordingSelf = true
         isGlobalRecording = true
-        progress = 0.0
-        
-        setting.keyCode = -1
-        setting.flags = 0
-        
+        progress = 0
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown]) { event in
-            
-            if event.keyCode == 53 { // Esc
-                stopRecording()
-                return nil
-            }
-            
-            let mask: NSEvent.ModifierFlags = [.command, .shift, .control, .option]
-            let flags = event.modifierFlags.intersection(mask)
-            
+            guard isRecordingSelf, token == generation else { return event }
+            if event.keyCode == 53 { stopRecording(); return nil }
+            guard var next = draft else { return event }
+            next.value.flags = event.modifierFlags.intersection([.command, .shift, .control, .option]).rawValue
             if event.type == .flagsChanged {
-                DispatchQueue.main.async {
-                    self.setting.flags = flags.rawValue
-                    self.setting.keyCode = -1
-                    
-                    if !self.setting.allowModifierOnly { return }
-                    
-                    self.resetTimerAndProgress()
-                    
-                    if flags.isEmpty { return }
-                    
-                    withAnimation {
-                        self.progress = 1.0
-                    }
-                    
-                    self.timer = Timer.scheduledTimer(withTimeInterval: self.timeout, repeats: false) { _ in
-                        self.stopRecording()
-                    }
+                next.value.keyCode = -1
+                draft = next
+                resetTimerAndProgress()
+                guard next.value.allowModifierOnly, next.value.flags != 0 else { return nil }
+                withAnimation { progress = 1 }
+                timer = Timer.scheduledTimer(withTimeInterval: timeout, repeats: false) { _ in
+                    guard isRecordingSelf, token == generation, let saved = draft else { return }
+                    setting = saved.value
+                    stopRecording()
                 }
-                return nil
+            } else if event.type == .keyDown, !next.value.allowModifierOnly, !event.isARepeat {
+                next.value.keyCode = Int(event.keyCode)
+                setting = next.value
+                stopRecording()
             }
-            
-            if event.type == .keyDown {
-                DispatchQueue.main.async {
-                    if self.setting.allowModifierOnly { return }
-                    
-                    self.resetTimerAndProgress()
-                    self.setting.keyCode = Int(event.keyCode)
-                    self.setting.flags = flags.rawValue
-                    self.stopRecording()
-                }
-                return nil
-            }
-            
-            return event
+            return nil
         }
     }
-    
+
     private func resetTimerAndProgress() {
         timer?.invalidate()
         timer = nil
@@ -730,6 +712,8 @@ struct KeyRecorderButton: View {
     }
     
     private func stopRecording() {
+        generation &+= 1
+        draft = nil
         resetTimerAndProgress()
         
         isRecordingSelf = false

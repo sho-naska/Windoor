@@ -1,6 +1,7 @@
 import Foundation
 import Combine
 import Cocoa
+import Carbon
 
 // マウスボタンの種類
 enum MouseButton: String, Codable, CaseIterable, Identifiable {
@@ -57,6 +58,8 @@ struct ShortcutSetting: Codable, Equatable {
     }
     
     private func key(_ code: Int) -> String? {
+        let fixed = [36,48,49,51,53,102,104,123,124,125,126,122,120,99,118,96,97,98,100,101,109,103,111,105,107,113,106,64,79,80,90]
+        if !fixed.contains(code), let label = translatedKey(code) { return label }
         switch code {
         case 29: return "0"; case 18: return "1"; case 19: return "2"; case 20: return "3"
         case 21: return "4"; case 23: return "5"; case 22: return "6"; case 26: return "7"
@@ -70,22 +73,41 @@ struct ShortcutSetting: Codable, Equatable {
         case 49: return "Space"; case 36: return "Return"; case 48: return "Tab"
         case 51: return "Delete"; case 53: return "Esc"
         case 123: return "←"; case 124: return "→"; case 125: return "↓"; case 126: return "↑"
-        default: return nil
+        case 122,120,99,118,96,97,98,100,101,109,103,111,105,107,113,106,64,79,80,90:
+            let f = [122,120,99,118,96,97,98,100,101,109,103,111,105,107,113,106,64,79,80,90]
+            return "F" + String(f.firstIndex(of: code)! + 1)
+        case 102: return "英数"
+        case 104: return "かな"
+        default: return "Key " + String(code)
         }
     }
     
-    func matches(eventFlags: CGEventFlags, eventKeyCode: Int64?) -> Bool {
+    private func translatedKey(_ code: Int) -> String? {
+        guard (0...127).contains(code), code != 49,
+              let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
+              let ptr = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { return nil }
+        let data = Unmanaged<CFData>.fromOpaque(ptr).takeUnretainedValue()
+        guard let bytes = CFDataGetBytePtr(data) else { return nil }
+        let layout = UnsafeRawPointer(bytes).assumingMemoryBound(to: UCKeyboardLayout.self)
+        var dead: UInt32 = 0, length = 0
+        var chars = [UniChar](repeating: 0, count: 8)
+        let status = UCKeyTranslate(layout, UInt16(code), UInt16(kUCKeyActionDisplay), 0,
+            UInt32(LMGetKbdType()), OptionBits(kUCKeyTranslateNoDeadKeysMask), &dead, 8, &length, &chars)
+        guard status == noErr, length > 0 else { return nil }
+        let text = String(utf16CodeUnits: chars, count: length)
+        guard !text.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) || (0xF700...0xF8FF).contains($0.value) }) else { return nil }
+        return text.uppercased()
+    }
+
+    func matches(eventFlags: CGEventFlags, eventKeyCode: Int64?, allowingExtraModifiers: Bool = false) -> Bool {
         let targetFlags = NSEvent.ModifierFlags(rawValue: flags)
         let requiredMask: NSEvent.ModifierFlags = [.command, .shift, .control, .option]
         
         let relevantTarget = targetFlags.intersection(requiredMask)
         
-        var matchesFlags = true
-        if relevantTarget.contains(.command) && !eventFlags.contains(.maskCommand) { matchesFlags = false }
-        if relevantTarget.contains(.shift) && !eventFlags.contains(.maskShift) { matchesFlags = false }
-        if relevantTarget.contains(.control) && !eventFlags.contains(.maskControl) { matchesFlags = false }
-        if relevantTarget.contains(.option) && !eventFlags.contains(.maskAlternate) { matchesFlags = false }
-        
+        let actual = NSEvent.ModifierFlags(rawValue: UInt(eventFlags.rawValue)).intersection(requiredMask)
+        let matchesFlags = allowingExtraModifiers ? actual.isSuperset(of: relevantTarget) : actual == relevantTarget
+
         if keyCode >= 0 {
             guard let code = eventKeyCode else { return false }
             return matchesFlags && (Int(code) == keyCode)
@@ -115,14 +137,34 @@ struct ShortcutSetting: Codable, Equatable {
             let isKeyPressed = pressedKeyCodes.contains(keyCode) ||
                 CGEventSource.keyState(.combinedSessionState, key: CGKeyCode(keyCode))
             guard isKeyPressed else { return false }
-            return matches(eventFlags: eventFlags, eventKeyCode: Int64(keyCode))
+            return matches(eventFlags: eventFlags, eventKeyCode: Int64(keyCode), allowingExtraModifiers: true)
         }
-        return matches(eventFlags: eventFlags, eventKeyCode: nil)
+        return matches(eventFlags: eventFlags, eventKeyCode: nil, allowingExtraModifiers: true)
+    }
+}
+
+/// A repeat or release belongs to the recipient of the original, non-repeat down.
+struct ShortcutKeyOwnership {
+    private var captured = Set<Int>()
+    mutating func capture(_ code: Int) { captured.insert(code) }
+    func ownsRepeat(_ code: Int) -> Bool { captured.contains(code) }
+    mutating func release(_ code: Int) -> Bool { captured.remove(code) != nil }
+    mutating func reset() { captured.removeAll() }
+}
+
+/// An in-progress edit owns a value copy; cancellation never needs to undo persisted settings.
+struct ShortcutRecordingDraft {
+    var value: ShortcutSetting
+    init(_ saved: ShortcutSetting) {
+        value = saved
+        value.keyCode = -1
+        value.flags = 0
     }
 }
 
 // 言語変更通知用の名前
 extension Notification.Name {
+    static let windoorCancelRecording = Notification.Name("windoorCancelRecording")
     static let languageDidChange = Notification.Name("languageDidChange")
     static let menuBarIconVisibilityDidChange = Notification.Name("menuBarIconVisibilityDidChange")
 }
@@ -181,7 +223,7 @@ class SettingsModel: ObservableObject {
             save(moveSetting, key: "moveSetting")
             if !moveSetting.hasKeyboardTrigger {
                 isMoveEnabled = false
-            } else if oldValue.isLeftClickOnly {
+            } else if !oldValue.hasKeyboardTrigger {
                 isMoveEnabled = true
             }
         }
@@ -192,7 +234,7 @@ class SettingsModel: ObservableObject {
             save(resizeSetting, key: "resizeSetting")
             if !resizeSetting.hasKeyboardTrigger {
                 isResizeEnabled = false
-            } else if oldValue.isLeftClickOnly {
+            } else if !oldValue.hasKeyboardTrigger {
                 isResizeEnabled = true
             }
         }
@@ -208,8 +250,9 @@ class SettingsModel: ObservableObject {
     // 追加: ログイン時に自動実行
     @Published var launchAtLogin: Bool {
         didSet {
-            save(launchAtLogin, key: "launchAtLogin")
             LoginItemManager.shared.setLaunchAtLogin(launchAtLogin)
+            launchAtLogin = LoginItemManager.shared.isLaunchAtLoginEnabled()
+            save(launchAtLogin, key: "launchAtLogin")
         }
     }
     
@@ -277,12 +320,7 @@ class SettingsModel: ObservableObject {
         self.resizeSetting = loadedResize
         self.showMenuBarIcon = SettingsModel.loadBool(key: "showMenuBarIcon") ?? true
         
-        // launchAtLogin 初期値: 保存済みがあればそれを使用、なければシステム状態から取得
-        if let stored = SettingsModel.loadBool(key: "launchAtLogin") {
-            self.launchAtLogin = stored
-        } else {
-            self.launchAtLogin = LoginItemManager.shared.isLaunchAtLoginEnabled()
-        }
+        self.launchAtLogin = LoginItemManager.shared.isLaunchAtLoginEnabled()
     }
     
     private func save<T: Encodable>(_ value: T, key: String) {

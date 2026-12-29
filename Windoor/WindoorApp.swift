@@ -1,4 +1,5 @@
 import SwiftUI
+import Carbon
 
 @main
 struct WindoorApp: App {
@@ -41,6 +42,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             object: nil
         )
 
+        let reason = NSAppleEventManager.shared().currentAppleEvent?.paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue
+        guard reason != OSType(keyAELaunchedAsLogInItem) else { return }
         DispatchQueue.main.async { [weak self] in
             self?.openSettings()
         }
@@ -163,6 +166,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         guard notification.object as? NSWindow === settingsWindow else { return }
+        NotificationCenter.default.post(name: .windoorCancelRecording, object: nil)
         DispatchQueue.main.async {
             NSApp.setActivationPolicy(.accessory)
         }

@@ -46,6 +46,8 @@ class AccessibilityManager: ObservableObject {
     private var keyboardRunLoopSource: CFRunLoopSource?
     
     // 握りつぶしたキーでも押下判定できるように自前で保持
+    private var swallowedKeyCodes = ShortcutKeyOwnership()
+    private var nextTapRetry: TimeInterval = 0
     private var pressedKeyCodes: Set<Int> = []
     
     private var targetedElement: AXUIElement?
@@ -89,8 +91,11 @@ class AccessibilityManager: ObservableObject {
         let granted = AXIsProcessTrusted()
         if accessibilityGranted != granted { accessibilityGranted = granted }
         if granted {
-            guard eventTap == nil, keyboardEventTap == nil else { return }
-            installEventTaps()
+            guard eventTap == nil || keyboardEventTap == nil,
+                  ProcessInfo.processInfo.systemUptime >= nextTapRetry else { return }
+            nextTapRetry = ProcessInfo.processInfo.systemUptime + 1
+            if eventTap == nil { installEventTaps() }
+            if eventTap != nil && keyboardEventTap == nil { installKeyboardTap() }
         } else {
             failOpenForAccessibilityPermissionLoss()
         }
@@ -134,6 +139,9 @@ class AccessibilityManager: ObservableObject {
         }
         CGEvent.tapEnable(tap: eventTap, enable: true)
 
+    }
+
+    private func installKeyboardTap() {
         // キーボード（keyDown / keyUp）を監視して、設定ショートカットに一致する入力だけを握りつぶす。
         // その際、押下状態を自前で追跡することで、キーイベントを抑止しても移動/リサイズ判定が動作するようにする。
         let keyMask = (1 << CGEventType.keyDown.rawValue) |
@@ -222,6 +230,7 @@ class AccessibilityManager: ObservableObject {
         interactionGeneration &+= 1
         pendingWindowUpdate = nil
         isWindowUpdateScheduled = false
+        swallowedKeyCodes.reset()
         pressedKeyCodes.removeAll()
         endAction()
     }
@@ -236,6 +245,7 @@ class AccessibilityManager: ObservableObject {
             if let keyboardEventTap = keyboardEventTap {
                 CGEvent.tapEnable(tap: keyboardEventTap, enable: true)
             }
+            swallowedKeyCodes.reset()
             pressedKeyCodes.removeAll()
             return nil
         }
@@ -243,11 +253,15 @@ class AccessibilityManager: ObservableObject {
         // 押下状態の追跡（Event Tap でイベントを握りつぶす場合でも判定できるようにする）
         let keyCode = Int(event.getIntegerValueField(.keyboardEventKeycode))
 
-        if type == .keyDown {
-            pressedKeyCodes.insert(keyCode)
-        } else if type == .keyUp {
+        if type == .keyUp {
             pressedKeyCodes.remove(keyCode)
+            return swallowedKeyCodes.release(keyCode) ? nil : Unmanaged.passUnretained(event)
         }
+        guard type == .keyDown else { return Unmanaged.passUnretained(event) }
+        if event.getIntegerValueField(.keyboardEventAutorepeat) != 0 {
+            return swallowedKeyCodes.ownsRepeat(keyCode) ? nil : Unmanaged.passUnretained(event)
+        }
+        pressedKeyCodes.insert(keyCode)
 
         guard let settings = settings,
               !settings.isRecording,
@@ -270,15 +284,16 @@ class AccessibilityManager: ObservableObject {
             settings.resizeSetting.matches(eventFlags: flags, eventKeyCode: Int64(keyCode))
 
         let shouldSwallowHorizontalConstraint =
-            settings.horizontalConstraintSetting.keyCode >= 0 &&
-            settings.horizontalConstraintSetting.matches(eventFlags: flags, eventKeyCode: Int64(keyCode))
+            activeMode != .none && settings.horizontalConstraintSetting.keyCode >= 0 &&
+            settings.horizontalConstraintSetting.matches(eventFlags: flags, eventKeyCode: Int64(keyCode), allowingExtraModifiers: true)
 
         let shouldSwallowVerticalConstraint =
-            settings.verticalConstraintSetting.keyCode >= 0 &&
-            settings.verticalConstraintSetting.matches(eventFlags: flags, eventKeyCode: Int64(keyCode))
+            activeMode != .none && settings.verticalConstraintSetting.keyCode >= 0 &&
+            settings.verticalConstraintSetting.matches(eventFlags: flags, eventKeyCode: Int64(keyCode), allowingExtraModifiers: true)
 
         if shouldSwallowMove || shouldSwallowResize ||
             shouldSwallowHorizontalConstraint || shouldSwallowVerticalConstraint {
+            swallowedKeyCodes.capture(keyCode)
             return nil
         }
 
@@ -295,10 +310,23 @@ class AccessibilityManager: ObservableObject {
             if let eventTap = eventTap {
                 CGEvent.tapEnable(tap: eventTap, enable: true)
             }
-            endAction()
+            cancelPendingInteraction()
             return nil
         }
         
+        if [.otherMouseDown, .otherMouseDragged, .otherMouseUp].contains(type),
+           event.getIntegerValueField(.mouseEventButtonNumber) != 2 {
+            return Unmanaged.passUnretained(event)
+        }
+        if isMouseUp(type), mouseUpMatchesActiveButton(type) {
+            if pendingWindowUpdate != nil { applyPendingWindowUpdate() }
+            endAction()
+            return nil
+        }
+        if isMouseDown(type), activeMode != .none { return Unmanaged.passUnretained(event) }
+        if isMouseDragged(type), dragEventMatchesActiveButton(type),
+           interactionEngine == nil || settings?.isRecording == true || settings?.hasConflict == true { return nil }
+
         guard let settings = settings,
               !settings.isRecording,
               !settings.hasConflict
@@ -318,11 +346,15 @@ class AccessibilityManager: ObservableObject {
                    let startPosition = getPosition(element),
                    let startSize = getSize(element) {
                     
-                    if isResizeActive && !isResizable(element) {
+                    let currentFrame = CGRect(origin: startPosition, size: startSize)
+                    let resizeAnchorCorner = settings.resizeAnchorPoint.resolvedCorner(in: currentFrame, pointer: location)
+                    let needsPosition = isMoveActive || resizeAnchorCorner != .topLeft
+                    if (needsPosition && !isWritable(element, kAXPositionAttribute)) ||
+                        (isResizeActive && !isWritable(element, kAXSizeAttribute)) {
                         if let pos = getPosition(element), let size = getSize(element) {
                             VisualEffectManager.shared.showEffect(frame: CGRect(origin: pos, size: size), mode: .error)
                         }
-                        return nil
+                        return Unmanaged.passUnretained(event)
                     }
 
                     self.targetedElement = element
@@ -336,11 +368,6 @@ class AccessibilityManager: ObservableObject {
                     self.maxWindowSize = isResizeActive ? getMaxSize(element) : nil
                     self.interactionGeneration &+= 1
 
-                    let currentFrame = CGRect(origin: startPosition, size: startSize)
-                    let resizeAnchorCorner = settings.resizeAnchorPoint.resolvedCorner(
-                        in: currentFrame,
-                        pointer: location
-                    )
                     self.activeResizeAnchorCorner = resizeAnchorCorner
                     self.interactionEngine = WindowInteractionEngine(
                         mode: activeMode,
@@ -499,14 +526,18 @@ class AccessibilityManager: ObservableObject {
             let resized = setSize(update.element, size: update.frame.size)
             // Some cross-platform apps move their frame origin while handling AXSize.
             // Restore the origin derived from the selected fixed anchor afterwards.
-            _ = setPosition(update.element, position: update.frame.origin)
+            if resized, getPosition(update.element) != update.frame.origin, isWritable(update.element, kAXPositionAttribute) {
+                _ = setPosition(update.element, position: update.frame.origin)
+            }
             succeeded = resized
         case .error, .none:
             succeeded = false
         }
 
-        if succeeded, targetedElement != nil, update.generation == interactionGeneration {
-            VisualEffectManager.shared.updateFrame(update.frame)
+        if targetedElement != nil, update.generation == interactionGeneration,
+           let origin = getPosition(update.element), let size = getSize(update.element) {
+            VisualEffectManager.shared.updateFrame(CGRect(origin: origin, size: size))
+            if !succeeded { interactionEngine = nil; pendingWindowUpdate = nil }
         }
 
         if pendingWindowUpdate != nil {
@@ -735,6 +766,9 @@ class AccessibilityManager: ObservableObject {
                   frame.height > 0,
                   frame.contains(location)
             else { continue }
+            if processIdentifierValue.int32Value == getpid(),
+               let id = (window[kCGWindowNumber] as? NSNumber)?.intValue,
+               VisualEffectManager.shared.overlayNumber == id { continue }
             return CGWindowTarget(
                 processIdentifier: processIdentifierValue.int32Value,
                 frame: frame
@@ -861,10 +895,9 @@ class AccessibilityManager: ObservableObject {
         return false
     }
     
-    private func isResizable(_ element: AXUIElement) -> Bool {
+    private func isWritable(_ element: AXUIElement, _ attribute: String) -> Bool {
         var writable: DarwinBoolean = false
-        AXUIElementIsAttributeSettable(element, kAXSizeAttribute as CFString, &writable)
-        return writable.boolValue
+        return AXUIElementIsAttributeSettable(element, attribute as CFString, &writable) == .success && writable.boolValue
     }
 
     private func dragEventMatchesActiveButton(_ type: CGEventType) -> Bool {
