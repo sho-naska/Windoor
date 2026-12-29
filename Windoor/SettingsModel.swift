@@ -10,6 +10,17 @@ enum MouseButton: String, Codable, CaseIterable, Identifiable {
     case center = "centerClick"
     
     var id: String { self.rawValue }
+
+    // Only the exact mouse-up belonging to a captured drag can be suppressed.
+    // An absent owner means ordinary clicks must continue to their recipients.
+    static func ownsRelease(_ activeButton: MouseButton?, eventType: CGEventType, buttonNumber: Int64) -> Bool {
+        switch activeButton {
+        case .left: return eventType == .leftMouseUp
+        case .right: return eventType == .rightMouseUp
+        case .center: return eventType == .otherMouseUp && buttonNumber == 2
+        case nil: return false
+        }
+    }
     
     // 表示用テキストを動的に取得
     func localizedName(lang: AppLanguage) -> String {

@@ -318,7 +318,9 @@ class AccessibilityManager: ObservableObject {
            event.getIntegerValueField(.mouseEventButtonNumber) != 2 {
             return Unmanaged.passUnretained(event)
         }
-        if isMouseUp(type), mouseUpMatchesActiveButton(type) {
+        if isMouseUp(type),
+           MouseButton.ownsRelease(activeMouseButton, eventType: type,
+                                  buttonNumber: event.getIntegerValueField(.mouseEventButtonNumber)) {
             if pendingWindowUpdate != nil { applyPendingWindowUpdate() }
             endAction()
             return nil
@@ -431,14 +433,6 @@ class AccessibilityManager: ObservableObject {
             }
         }
         
-        // マウスアップ処理
-        else if isMouseUp(type) {
-            if targetedElement != nil && mouseUpMatchesActiveButton(type) {
-                endAction()
-                return nil
-            }
-        }
-
         return Unmanaged.passUnretained(event)
     }
     
@@ -909,18 +903,6 @@ class AccessibilityManager: ObservableObject {
             return type == .rightMouseDragged
         case .center:
             return type == .otherMouseDragged
-        }
-    }
-
-    private func mouseUpMatchesActiveButton(_ type: CGEventType) -> Bool {
-        guard let button = activeMouseButton else { return true }
-        switch button {
-        case .left:
-            return type == .leftMouseUp
-        case .right:
-            return type == .rightMouseUp
-        case .center:
-            return type == .otherMouseUp
         }
     }
 
