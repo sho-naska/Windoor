@@ -275,12 +275,12 @@ class AccessibilityManager: ObservableObject {
 
         let shouldSwallowMove =
             settings.isMoveEnabled &&
-            settings.moveSetting.keyCode >= 0 &&
+            settings.moveSetting.flags != 0 && settings.moveSetting.keyCode >= 0 &&
             settings.moveSetting.matches(eventFlags: flags, eventKeyCode: Int64(keyCode))
 
         let shouldSwallowResize =
             settings.isResizeEnabled &&
-            settings.resizeSetting.keyCode >= 0 &&
+            settings.resizeSetting.flags != 0 && settings.resizeSetting.keyCode >= 0 &&
             settings.resizeSetting.matches(eventFlags: flags, eventKeyCode: Int64(keyCode))
 
         let shouldSwallowHorizontalConstraint =
@@ -626,6 +626,7 @@ class AccessibilityManager: ObservableObject {
         guard let frontmostWindow = frontmostCGWindow(at: location) else { return nil }
 
         let application = AXUIElementCreateApplication(frontmostWindow.processIdentifier)
+        guard AXUIElementSetMessagingTimeout(application, 0.025) == .success else { return nil }
         var element: AXUIElement?
         let result = AXUIElementCopyElementAtPosition(
             application,
@@ -633,6 +634,7 @@ class AccessibilityManager: ObservableObject {
             Float(location.y),
             &element
         )
+        if result == .cannotComplete { return nil }
         if result == .success,
            let element,
            let window = getWindow(from: element),
@@ -648,6 +650,7 @@ class AccessibilityManager: ObservableObject {
     }
 
     private func getWindow(from element: AXUIElement) -> AXUIElement? {
+        guard AXUIElementSetMessagingTimeout(element, 0.025) == .success else { return nil }
         if let window = copyElementAttribute(kAXWindowAttribute as CFString, from: element) {
             return window
         }
@@ -657,7 +660,10 @@ class AccessibilityManager: ObservableObject {
         }
 
         var currentElement = element
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.06
         for _ in 0..<64 {
+            guard ProcessInfo.processInfo.systemUptime < deadline,
+                  AXUIElementSetMessagingTimeout(currentElement, 0.025) == .success else { return nil }
             if role(of: currentElement) == kAXWindowRole as String {
                 return currentElement
             }
@@ -670,6 +676,7 @@ class AccessibilityManager: ObservableObject {
     }
 
     private func role(of element: AXUIElement) -> String? {
+        guard AXUIElementSetMessagingTimeout(element, 0.025) == .success else { return nil }
         var value: AnyObject?
         guard AXUIElementCopyAttributeValue(
             element,
@@ -692,6 +699,7 @@ class AccessibilityManager: ObservableObject {
         matching preferredFrame: CGRect?
     ) -> AXUIElement? {
         let application = AXUIElementCreateApplication(processIdentifier)
+        guard AXUIElementSetMessagingTimeout(application, 0.025) == .success else { return nil }
         var value: AnyObject?
         guard AXUIElementCopyAttributeValue(
             application,
@@ -701,11 +709,15 @@ class AccessibilityManager: ObservableObject {
               let windows = value as? [AXUIElement]
         else { return nil }
 
-        let candidates = windows.compactMap { window -> (AXUIElement, CGRect)? in
-            guard let position = getPosition(window), let size = getSize(window) else { return nil }
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.075
+        var candidates: [(AXUIElement, CGRect)] = []
+        for window in windows {
+            guard ProcessInfo.processInfo.systemUptime < deadline,
+                  AXUIElementSetMessagingTimeout(window, 0.025) == .success else { return nil }
+            guard let position = getPosition(window), let size = getSize(window) else { continue }
             let frame = CGRect(origin: position, size: size)
-            guard frame.insetBy(dx: -2, dy: -2).contains(location) else { return nil }
-            return (window, frame)
+            guard frame.insetBy(dx: -2, dy: -2).contains(location) else { continue }
+            candidates.append((window, frame))
         }
 
         if let preferredFrame {
@@ -720,7 +732,8 @@ class AccessibilityManager: ObservableObject {
 
     private func matchesFrontmostWindow(_ element: AXUIElement, target: CGWindowTarget) -> Bool {
         var processIdentifier: pid_t = 0
-        guard AXUIElementGetPid(element, &processIdentifier) == .success,
+        guard AXUIElementSetMessagingTimeout(element, 0.025) == .success,
+              AXUIElementGetPid(element, &processIdentifier) == .success,
               processIdentifier == target.processIdentifier,
               let position = getPosition(element),
               let size = getSize(element)
